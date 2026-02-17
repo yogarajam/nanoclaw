@@ -166,6 +166,8 @@ export async function applySkill(skillDir: string): Promise<ApplyResult> {
       }
 
       // Three-way merge: current ← base → skill
+      // Save current content before merge overwrites it (needed for rerere stage 2 = "ours")
+      const oursContent = fs.readFileSync(currentPath, 'utf-8');
       // git merge-file modifies the first argument in-place, so use a temp copy
       const tmpCurrent = path.join(
         os.tmpdir(),
@@ -179,17 +181,13 @@ export async function applySkill(skillDir: string): Promise<ApplyResult> {
         fs.copyFileSync(tmpCurrent, currentPath);
         fs.unlinkSync(tmpCurrent);
       } else {
-        // Bug 1 fix: Copy conflict markers to working tree path BEFORE rerere
+        // Copy conflict markers to working tree path BEFORE rerere
         // rerere looks at the working tree file at relPath, not at tmpCurrent
         fs.copyFileSync(tmpCurrent, currentPath);
         fs.unlinkSync(tmpCurrent);
 
         if (isGitRepo()) {
           const baseContent = fs.readFileSync(basePath, 'utf-8');
-          const oursContent = fs.readFileSync(
-            path.join(projectRoot, NANOCLAW_DIR, 'base', relPath),
-            'utf-8',
-          );
           const theirsContent = fs.readFileSync(skillPath, 'utf-8');
 
           setupRerereAdapter(relPath, baseContent, oursContent, theirsContent);
@@ -200,11 +198,11 @@ export async function applySkill(skillDir: string): Promise<ApplyResult> {
             // Record the resolution: git add + git rerere
             execSync(`git add "${relPath}"`, { stdio: 'pipe' });
             execSync('git rerere', { stdio: 'pipe' });
-            cleanupMergeState();
+            cleanupMergeState(relPath);
             continue;
           }
 
-          cleanupMergeState();
+          cleanupMergeState(relPath);
         }
 
         // Unresolved conflict — currentPath already has conflict markers
@@ -261,11 +259,19 @@ export async function applySkill(skillDir: string): Promise<ApplyResult> {
       }
     }
 
+    // Store structured outcomes including the test command so applyUpdate() can run them
+    const outcomes: Record<string, unknown> = manifest.structured
+      ? { ...manifest.structured }
+      : {};
+    if (manifest.test) {
+      outcomes.test = manifest.test;
+    }
+
     recordSkillApplication(
       manifest.skill,
       manifest.version,
       fileHashes,
-      manifest.structured ? { ...manifest.structured } : undefined,
+      Object.keys(outcomes).length > 0 ? outcomes : undefined,
     );
 
     // Update base snapshots for modified files

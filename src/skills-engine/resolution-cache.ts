@@ -78,12 +78,16 @@ export function loadResolutions(
     const preimageContent = fs.readFileSync(preimage, 'utf-8');
     const resolutionContent = fs.readFileSync(resolution, 'utf-8');
 
-    // Compute rerere hash from preimage content
-    const hash = execSync('git hash-object --stdin', {
-      input: preimageContent,
-      encoding: 'utf-8',
-      cwd: projectRoot,
-    }).trim();
+    // Git rerere uses its own internal hash format (not git hash-object).
+    // We store the rerere hash in the preimage filename as a .hash sidecar,
+    // captured when saveResolution() reads the actual rr-cache after rerere records it.
+    const hashSidecar = preimage + '.hash';
+    if (!fs.existsSync(hashSidecar)) {
+      // No hash recorded — skip this pair (legacy format)
+      continue;
+    }
+    const hash = fs.readFileSync(hashSidecar, 'utf-8').trim();
+    if (!hash) continue;
 
     // Create rr-cache entry
     const cacheDir = path.join(rrCacheDir, hash);
@@ -107,6 +111,21 @@ export function saveResolution(
   const key = resolutionKey(skills);
   const resDir = path.join(projectRoot, RESOLUTIONS_DIR, key);
 
+  // Get the git rr-cache directory to find actual rerere hashes
+  let rrCacheDir: string | null = null;
+  try {
+    let gitDir = execSync('git rev-parse --git-dir', {
+      encoding: 'utf-8',
+      cwd: projectRoot,
+    }).trim();
+    if (!path.isAbsolute(gitDir)) {
+      gitDir = path.join(projectRoot, gitDir);
+    }
+    rrCacheDir = path.join(gitDir, 'rr-cache');
+  } catch {
+    // Not a git repo — skip hash capture
+  }
+
   // Write preimage/resolution pairs
   for (const file of files) {
     const preimagePath = path.join(resDir, file.relPath + '.preimage');
@@ -115,6 +134,15 @@ export function saveResolution(
     fs.mkdirSync(path.dirname(preimagePath), { recursive: true });
     fs.writeFileSync(preimagePath, file.preimage);
     fs.writeFileSync(resolutionPath, file.resolution);
+
+    // Capture the actual rerere hash by finding the rr-cache entry
+    // whose preimage matches ours
+    if (rrCacheDir && fs.existsSync(rrCacheDir)) {
+      const rerereHash = findRerereHash(rrCacheDir, file.preimage);
+      if (rerereHash) {
+        fs.writeFileSync(preimagePath + '.hash', rerereHash);
+      }
+    }
   }
 
   // Build full meta with defaults
@@ -147,7 +175,7 @@ function findPreimagePairs(
 
     if (entry.isDirectory()) {
       pairs.push(...findPreimagePairs(fullPath, baseDir));
-    } else if (entry.name.endsWith('.preimage')) {
+    } else if (entry.name.endsWith('.preimage') && !entry.name.endsWith('.preimage.hash')) {
       const resolutionPath = fullPath.replace(/\.preimage$/, '.resolution');
       if (fs.existsSync(resolutionPath)) {
         const relPath = path.relative(baseDir, fullPath).replace(/\.preimage$/, '');
@@ -157,4 +185,24 @@ function findPreimagePairs(
   }
 
   return pairs;
+}
+
+/**
+ * Find the rerere hash for a given preimage by scanning rr-cache entries.
+ * Returns the directory name (hash) whose preimage matches the given content.
+ */
+function findRerereHash(rrCacheDir: string, preimageContent: string): string | null {
+  if (!fs.existsSync(rrCacheDir)) return null;
+
+  for (const entry of fs.readdirSync(rrCacheDir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const preimagePath = path.join(rrCacheDir, entry.name, 'preimage');
+    if (fs.existsSync(preimagePath)) {
+      const content = fs.readFileSync(preimagePath, 'utf-8');
+      if (content === preimageContent) {
+        return entry.name;
+      }
+    }
+  }
+  return null;
 }

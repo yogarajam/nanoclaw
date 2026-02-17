@@ -7,7 +7,7 @@ function getBackupDir(): string {
   return path.join(process.cwd(), BACKUP_DIR);
 }
 
-export function createBackup(filePaths: string[]): () => void {
+export function createBackup(filePaths: string[]): void {
   const backupDir = getBackupDir();
   fs.mkdirSync(backupDir, { recursive: true });
 
@@ -20,8 +20,6 @@ export function createBackup(filePaths: string[]): () => void {
     fs.mkdirSync(path.dirname(backupPath), { recursive: true });
     fs.copyFileSync(absPath, backupPath);
   }
-
-  return () => restoreBackup();
 }
 
 export function restoreBackup(): void {

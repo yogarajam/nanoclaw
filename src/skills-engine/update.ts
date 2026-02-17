@@ -182,11 +182,11 @@ export async function applyUpdate(newCorePath: string): Promise<UpdateResult> {
           if (autoResolved) {
             execSync(`git add "${relPath}"`, { stdio: 'pipe' });
             execSync('git rerere', { stdio: 'pipe' });
-            cleanupMergeState();
+            cleanupMergeState(relPath);
             continue;
           }
 
-          cleanupMergeState();
+          cleanupMergeState(relPath);
         }
 
         mergeConflicts.push(relPath);

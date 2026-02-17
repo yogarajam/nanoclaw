@@ -72,7 +72,8 @@ export function mergeNpmDependencies(
   pkg.dependencies = pkg.dependencies || {};
 
   for (const [name, version] of Object.entries(newDeps)) {
-    const existing = pkg.dependencies[name];
+    // Check both dependencies and devDependencies to avoid duplicates
+    const existing = pkg.dependencies[name] ?? pkg.devDependencies?.[name];
     if (existing && existing !== version) {
       const result = areRangesCompatible(existing, version);
       if (!result.compatible) {

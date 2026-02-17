@@ -113,8 +113,9 @@ export function runRerere(): boolean {
 
 /**
  * Clean up merge state after rerere operations.
+ * Pass filePath to only reset that file's index entries (preserving user's staged changes).
  */
-export function cleanupMergeState(): void {
+export function cleanupMergeState(filePath?: string): void {
   if (!isGitRepo()) return;
 
   const gitDir = execSync('git rev-parse --git-dir', {
@@ -127,9 +128,14 @@ export function cleanupMergeState(): void {
   if (fs.existsSync(mergeHead)) fs.unlinkSync(mergeHead);
   if (fs.existsSync(mergeMsg)) fs.unlinkSync(mergeMsg);
 
-  // Reset index
+  // Reset only the specific file's unmerged index entries to avoid
+  // dropping the user's pre-existing staged changes
   try {
-    execSync('git reset', { stdio: 'pipe' });
+    if (filePath) {
+      execFileSync('git', ['reset', '--', filePath], { stdio: 'pipe' });
+    } else {
+      execSync('git reset', { stdio: 'pipe' });
+    }
   } catch {
     // May fail if nothing staged
   }

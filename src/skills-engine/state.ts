@@ -34,7 +34,10 @@ export function writeState(state: SkillState): void {
   const statePath = getStatePath();
   fs.mkdirSync(path.dirname(statePath), { recursive: true });
   const content = stringify(state, { sortMapEntries: true });
-  fs.writeFileSync(statePath, content, 'utf-8');
+  // Write to temp file then atomic rename to prevent corruption on crash
+  const tmpPath = statePath + '.tmp';
+  fs.writeFileSync(tmpPath, content, 'utf-8');
+  fs.renameSync(tmpPath, statePath);
 }
 
 export function recordSkillApplication(

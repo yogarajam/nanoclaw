@@ -94,6 +94,7 @@ export interface UpdateResult {
   previousVersion: string;
   newVersion: string;
   mergeConflicts?: string[];
+  backupPending?: boolean;
   customPatchFailures?: string[];
   skillReapplyResults?: Record<string, boolean>;
   error?: string;

@@ -50,6 +50,19 @@ describe('structured', () => {
       const result = areRangesCompatible('^1.0.0', '~1.0.0');
       expect(result.compatible).toBe(false);
     });
+
+    it('handles double-digit version parts numerically', () => {
+      // ^1.9.0 vs ^1.10.0 — 10 > 9 numerically, but "9" > "10" as strings
+      const result = areRangesCompatible('^1.9.0', '^1.10.0');
+      expect(result.compatible).toBe(true);
+      expect(result.resolved).toBe('^1.10.0');
+    });
+
+    it('handles double-digit patch versions', () => {
+      const result = areRangesCompatible('~1.0.9', '~1.0.10');
+      expect(result.compatible).toBe(true);
+      expect(result.resolved).toBe('~1.0.10');
+    });
   });
 
   describe('mergeNpmDependencies', () => {

@@ -14,6 +14,16 @@ interface DockerComposeFile {
   [key: string]: unknown;
 }
 
+function compareVersionParts(a: string[], b: string[]): number {
+  const len = Math.max(a.length, b.length);
+  for (let i = 0; i < len; i++) {
+    const aNum = parseInt(a[i] ?? '0', 10);
+    const bNum = parseInt(b[i] ?? '0', 10);
+    if (aNum !== bNum) return aNum - bNum;
+  }
+  return 0;
+}
+
 export function areRangesCompatible(
   existing: string,
   requested: string,
@@ -22,9 +32,6 @@ export function areRangesCompatible(
     return { compatible: true, resolved: existing };
   }
 
-  const existingPrefix = existing.match(/^[^~]?/)?.[0] ?? '';
-  const requestedPrefix = requested.match(/^[^~]?/)?.[0] ?? '';
-
   // Both start with ^
   if (existing.startsWith('^') && requested.startsWith('^')) {
     const eParts = existing.slice(1).split('.');
@@ -32,10 +39,9 @@ export function areRangesCompatible(
     if (eParts[0] !== rParts[0]) {
       return { compatible: false, resolved: existing };
     }
-    // Same major — take the higher minor.patch via string compare of remaining parts
-    const eRest = eParts.slice(1).join('.');
-    const rRest = rParts.slice(1).join('.');
-    const resolved = eRest >= rRest ? existing : requested;
+    // Same major — take the higher version
+    const resolved =
+      compareVersionParts(eParts, rParts) >= 0 ? existing : requested;
     return { compatible: true, resolved };
   }
 
@@ -47,9 +53,8 @@ export function areRangesCompatible(
       return { compatible: false, resolved: existing };
     }
     // Same major.minor — take higher patch
-    const ePatch = eParts[2] ?? '0';
-    const rPatch = rParts[2] ?? '0';
-    const resolved = ePatch >= rPatch ? existing : requested;
+    const resolved =
+      compareVersionParts(eParts, rParts) >= 0 ? existing : requested;
     return { compatible: true, resolved };
   }
 

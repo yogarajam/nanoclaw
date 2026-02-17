@@ -345,13 +345,15 @@ describe('update', () => {
 
       expect(result.success).toBe(false);
       expect(result.mergeConflicts).toContain('src/index.ts');
+      expect(result.backupPending).toBe(true);
 
-      // File should be restored to original
-      const restored = fs.readFileSync(
+      // File should have conflict markers (backup preserved, not restored)
+      const content = fs.readFileSync(
         path.join(tmpDir, 'src/index.ts'),
         'utf-8',
       );
-      expect(restored).toBe('line 1\nuser changed line 2\nline 3\n');
+      expect(content).toContain('<<<<<<<');
+      expect(content).toContain('>>>>>>>');
     });
   });
 });

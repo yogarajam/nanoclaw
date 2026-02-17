@@ -5,6 +5,7 @@ import path from 'path';
 
 import { clearBackup, createBackup, restoreBackup } from './backup.js';
 import { BASE_DIR, NANOCLAW_DIR } from './constants.js';
+import { copyDir } from './fs-utils.js';
 import { isCustomizeActive } from './customize.js';
 import { acquireLock } from './lock.js';
 import {
@@ -153,6 +154,8 @@ export async function applyUpdate(newCorePath: string): Promise<UpdateResult> {
       }
 
       // Three-way merge: current ← base → newCore
+      // Save current content before merge overwrites it (needed for rerere stage 2 = "ours")
+      const oursContent = fs.readFileSync(currentPath, 'utf-8');
       const tmpCurrent = path.join(
         os.tmpdir(),
         `nanoclaw-update-${Date.now()}-${path.basename(relPath)}`,
@@ -171,7 +174,6 @@ export async function applyUpdate(newCorePath: string): Promise<UpdateResult> {
 
         if (isGitRepo()) {
           const baseContent = fs.readFileSync(basePath, 'utf-8');
-          const oursContent = fs.readFileSync(basePath, 'utf-8');
           const theirsContent = fs.readFileSync(newCoreSrcPath, 'utf-8');
 
           setupRerereAdapter(relPath, baseContent, oursContent, theirsContent);
@@ -192,14 +194,15 @@ export async function applyUpdate(newCorePath: string): Promise<UpdateResult> {
     }
 
     if (mergeConflicts.length > 0) {
-      restoreBackup();
-      clearBackup();
+      // Preserve backup so user can resolve conflicts manually, then continue
+      // Call clearBackup() after resolution or restoreBackup() + clearBackup() to abort
       return {
         success: false,
         previousVersion: preview.currentVersion,
         newVersion: preview.newVersion,
         mergeConflicts,
-        error: `Unresolved merge conflicts in: ${mergeConflicts.join(', ')}`,
+        backupPending: true,
+        error: `Unresolved merge conflicts in: ${mergeConflicts.join(', ')}. Resolve manually then call clearBackup(), or restoreBackup() + clearBackup() to abort.`,
       };
     }
 
@@ -328,17 +331,3 @@ export async function applyUpdate(newCorePath: string): Promise<UpdateResult> {
   }
 }
 
-function copyDir(src: string, dest: string): void {
-  for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
-    const srcPath = path.join(src, entry.name);
-    const destPath = path.join(dest, entry.name);
-
-    if (entry.isDirectory()) {
-      fs.mkdirSync(destPath, { recursive: true });
-      copyDir(srcPath, destPath);
-    } else {
-      fs.mkdirSync(path.dirname(destPath), { recursive: true });
-      fs.copyFileSync(srcPath, destPath);
-    }
-  }
-}

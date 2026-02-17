@@ -1,4 +1,4 @@
-import { execSync } from 'child_process';
+import { execFileSync, execSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 
@@ -25,7 +25,7 @@ export function mergeFile(
   skillPath: string,
 ): MergeResult {
   try {
-    execSync(`git merge-file "${currentPath}" "${basePath}" "${skillPath}"`, {
+    execFileSync('git', ['merge-file', currentPath, basePath, skillPath], {
       stdio: 'pipe',
     });
     return { clean: true, exitCode: 0 };

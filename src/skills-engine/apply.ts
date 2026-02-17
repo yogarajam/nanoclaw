@@ -5,6 +5,7 @@ import path from 'path';
 
 import { clearBackup, createBackup, restoreBackup } from './backup.js';
 import { NANOCLAW_DIR } from './constants.js';
+import { copyDir } from './fs-utils.js';
 import { isCustomizeActive } from './customize.js';
 import { executeFileOps } from './file-ops.js';
 import { acquireLock } from './lock.js';
@@ -97,6 +98,9 @@ export async function applySkill(skillDir: string): Promise<ApplyResult> {
   // --- Acquire lock ---
   const releaseLock = acquireLock();
 
+  // Track added files so we can remove them on rollback
+  const addedFiles: string[] = [];
+
   try {
     // --- Backup ---
     const filesToBackup = [
@@ -127,6 +131,12 @@ export async function applySkill(skillDir: string): Promise<ApplyResult> {
     // --- Copy new files from add/ ---
     const addDir = path.join(skillDir, 'add');
     if (fs.existsSync(addDir)) {
+      for (const relPath of manifest.adds) {
+        const destPath = path.join(projectRoot, relPath);
+        if (!fs.existsSync(destPath)) {
+          addedFiles.push(destPath);
+        }
+      }
       copyDir(addDir, projectRoot);
     }
 
@@ -277,7 +287,12 @@ export async function applySkill(skillDir: string): Promise<ApplyResult> {
           timeout: 120_000,
         });
       } catch (testErr: any) {
-        // Tests failed — restore backup and undo state
+        // Tests failed — remove added files, restore backup and undo state
+        for (const f of addedFiles) {
+          try {
+            if (fs.existsSync(f)) fs.unlinkSync(f);
+          } catch { /* best effort */ }
+        }
         restoreBackup();
         // Re-read state and remove the skill we just recorded
         const state = readState();
@@ -306,7 +321,12 @@ export async function applySkill(skillDir: string): Promise<ApplyResult> {
       untrackedChanges: driftFiles.length > 0 ? driftFiles : undefined,
     };
   } catch (err) {
-    // Restore from backup on failure
+    // Remove newly added files before restoring backup
+    for (const f of addedFiles) {
+      try {
+        if (fs.existsSync(f)) fs.unlinkSync(f);
+      } catch { /* best effort */ }
+    }
     restoreBackup();
     clearBackup();
     throw err;
@@ -315,17 +335,3 @@ export async function applySkill(skillDir: string): Promise<ApplyResult> {
   }
 }
 
-function copyDir(src: string, dest: string): void {
-  for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
-    const srcPath = path.join(src, entry.name);
-    const destPath = path.join(dest, entry.name);
-
-    if (entry.isDirectory()) {
-      fs.mkdirSync(destPath, { recursive: true });
-      copyDir(srcPath, destPath);
-    } else {
-      fs.mkdirSync(path.dirname(destPath), { recursive: true });
-      fs.copyFileSync(srcPath, destPath);
-    }
-  }
-}

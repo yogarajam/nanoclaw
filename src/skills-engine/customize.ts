@@ -1,4 +1,4 @@
-import { execSync } from 'child_process';
+import { execFileSync, execSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 
@@ -94,10 +94,9 @@ export function commitCustomize(): void {
     const newPath = fs.existsSync(currentPath) ? currentPath : '/dev/null';
 
     try {
-      const diff = execSync(
-        `diff -ruN ${JSON.stringify(oldPath)} ${JSON.stringify(newPath)}`,
-        { encoding: 'utf-8' },
-      );
+      const diff = execFileSync('diff', ['-ruN', oldPath, newPath], {
+        encoding: 'utf-8',
+      });
       combinedPatch += diff;
     } catch (err: unknown) {
       // diff exits 1 when files differ — that's expected

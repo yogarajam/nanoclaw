@@ -29,8 +29,16 @@ function isProcessAlive(pid: number): boolean {
 
 export function acquireLock(): () => void {
   const lockPath = getLockPath();
+  fs.mkdirSync(path.dirname(lockPath), { recursive: true });
 
-  if (fs.existsSync(lockPath)) {
+  const lockInfo: LockInfo = { pid: process.pid, timestamp: Date.now() };
+
+  try {
+    // Atomic creation — fails if file already exists
+    fs.writeFileSync(lockPath, JSON.stringify(lockInfo), { flag: 'wx' });
+    return () => releaseLock();
+  } catch {
+    // Lock file exists — check if it's stale or from a dead process
     try {
       const existing: LockInfo = JSON.parse(
         fs.readFileSync(lockPath, 'utf-8'),
@@ -40,24 +48,20 @@ export function acquireLock(): () => void {
           `Operation in progress (pid ${existing.pid}, started ${new Date(existing.timestamp).toISOString()}). If this is stale, delete ${LOCK_FILE}`,
         );
       }
-      // Stale or dead process — clean up
+      // Stale or dead process — overwrite
     } catch (err) {
-      if (err instanceof SyntaxError) {
-        // Corrupt lock file — clean up
-      } else if (
+      if (
         err instanceof Error &&
         err.message.startsWith('Operation in progress')
       ) {
         throw err;
       }
+      // Corrupt or unreadable — overwrite
     }
+
+    fs.writeFileSync(lockPath, JSON.stringify(lockInfo), 'utf-8');
+    return () => releaseLock();
   }
-
-  const lockInfo: LockInfo = { pid: process.pid, timestamp: Date.now() };
-  fs.mkdirSync(path.dirname(lockPath), { recursive: true });
-  fs.writeFileSync(lockPath, JSON.stringify(lockInfo), 'utf-8');
-
-  return () => releaseLock();
 }
 
 export function releaseLock(): void {

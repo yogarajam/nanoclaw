@@ -26,16 +26,15 @@ Before any operation, the system copies all files that will be modified to `.nan
 
 ## 1. The Shared Base
 
-`.nanoclaw/base/` holds the last-known "expected" state of each file. This is the common ancestor for all three-way merges.
+`.nanoclaw/base/` holds the clean core — the original codebase before any skills or customizations were applied. This is the stable common ancestor for all three-way merges, and it only changes on core updates.
 
-- The base is updated **after every skill apply and core update** to reflect the new expected state
-- Each skill is authored against the current accumulated base (including previously applied skills)
-- `git merge-file` uses the base to detect user customizations that diverge from the expected state
-- The base enables drift detection: if a file's hash differs from its base hash, the user has made local modifications
+- `git merge-file` uses the base to compute two diffs: what the user changed (current vs base) and what the skill wants to change (base vs skill's modified file), then combines both
+- The base enables drift detection: if a file's hash differs from its base hash, something has been modified (skills, user customizations, or both)
+- Each skill's `modify/` files contain the full file as it should look with that skill applied (including any prerequisite skill changes), all authored against the same clean core base
 
 On a **fresh codebase**, the user's files are identical to the base. This means `git merge-file` always exits cleanly for the first skill — the merge trivially produces the skill's modified version. No special-casing needed.
 
-> **Note**: This accumulated-base model means skill packages must be authored against the state that includes any prerequisite skills. Use the `depends` field in the manifest to declare ordering requirements.
+When multiple skills modify the same file, the three-way merge handles the overlap naturally. If Telegram and Discord both modify `src/index.ts`, and both skill files include the Telegram changes, those common changes merge cleanly against the base. The result is the base + all skill changes + user customizations.
 
 ---
 
@@ -284,9 +283,8 @@ File operations run **before** code merges, because merges need to target the co
 8. Apply structured operations (npm deps, env vars, docker-compose — batched)
 9. Run `npm install` (once, if any structured npm_dependencies exist)
 10. Update state (record skill application, file hashes, structured outcomes)
-11. Update base snapshots (copy merged files to `.nanoclaw/base/`)
-12. Run tests (if `manifest.test` defined; rollback state + backup on failure)
-13. Clean up (delete backup on success, release lock)
+11. Run tests (if `manifest.test` defined; rollback state + backup on failure)
+12. Clean up (delete backup on success, release lock)
 
 ### Path Remapping for Skills
 
@@ -1048,7 +1046,7 @@ project/
 2. **Three-level resolution: git → Claude → user.** Programmatic first, AI second, human third.
 3. **Clean merges aren't enough.** Tests run after every operation. Semantic conflicts survive text merges.
 4. **All operations are safe.** Backup before, restore on failure. No half-applied state.
-5. **One shared base.** `.nanoclaw/base/` is the single common ancestor. Only updated on core updates.
+5. **One shared base.** `.nanoclaw/base/` is the clean core before any skills or customizations. It's the stable common ancestor for all three-way merges. Only updated on core updates.
 6. **Code merges vs. structured operations.** Source code is three-way merged. Dependencies, env vars, and configs are aggregated programmatically. Structured operations are implicit and batched.
 7. **Resolutions are learned and shared.** Maintainers resolve conflicts and ship verified resolutions with hash enforcement. `.nanoclaw/resolutions/` is the shared artifact.
 8. **One skill, one happy path.** No predefined configuration options. Customization is more patching.

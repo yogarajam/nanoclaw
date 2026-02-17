@@ -274,16 +274,6 @@ export async function applySkill(skillDir: string): Promise<ApplyResult> {
       Object.keys(outcomes).length > 0 ? outcomes : undefined,
     );
 
-    // Update base snapshots for modified files
-    for (const relPath of manifest.modifies) {
-      const currentPath = path.join(projectRoot, relPath);
-      const basePath = path.join(projectRoot, NANOCLAW_DIR, 'base', relPath);
-      if (fs.existsSync(currentPath)) {
-        fs.mkdirSync(path.dirname(basePath), { recursive: true });
-        fs.copyFileSync(currentPath, basePath);
-      }
-    }
-
     // --- Bug 3 fix: Execute test command if defined ---
     if (manifest.test) {
       try {

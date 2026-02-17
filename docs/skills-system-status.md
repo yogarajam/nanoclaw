@@ -18,15 +18,16 @@ Validated properties:
 
 ### Phase 1: Skills Engine (Complete — on branch `feat/skills-engine-v0.1`)
 
-10 modules in `src/skills-engine/`:
+10 core modules in `src/skills-engine/`:
 
 | Module | Purpose |
 |--------|---------|
 | `types.ts` | Type definitions: `SkillManifest`, `SkillState`, `ApplyResult`, etc. |
+| `constants.ts` | Shared constants: `NANOCLAW_DIR`, `STATE_FILE`, `BASE_DIR`, `SKILLS_SCHEMA_VERSION`, etc. |
 | `state.ts` | Read/write `.nanoclaw/state.yaml`, record skill applications, compute file hashes for drift detection |
 | `backup.ts` | Copy files before operations, restore on failure, delete on success |
 | `merge.ts` | Wrapper around `git merge-file` + rerere adapter (create blobs, unmerged index entries, MERGE_HEAD/MERGE_MSG) |
-| `manifest.ts` | Parse `manifest.yaml`, validate fields, check deps/conflicts against state |
+| `manifest.ts` | Parse `manifest.yaml`, validate fields, check deps/conflicts/core_version against state |
 | `structured.ts` | Merge npm dependencies into `package.json`, append env vars to `.env.example`, run `npm install` |
 | `init.ts` | Create `.nanoclaw/base/` from current source, create initial `state.yaml`, enable rerere |
 | `apply.ts` | The apply flow: pre-flight, backup, copy adds, merge modifies, structured ops, update state, run tests, cleanup |
@@ -37,69 +38,110 @@ Supporting files:
 - `scripts/apply-skill.ts` — CLI entry point for applying skills
 - `vitest.skills.config.ts` — Test config for skill package tests
 
-### Telegram Skill Package (Complete — proof of concept)
+### Phase 2: Robustness (Complete — on branch `feat/skills-engine-v0.1`)
 
-First skill converted to the new format, located at `.claude/skills/add-telegram/`:
+7 new/extended modules plus comprehensive unit tests:
+
+| Module | Purpose |
+|--------|---------|
+| `lock.ts` | Atomic operation locking (`.nanoclaw/lock`) with stale lock detection |
+| `customize.ts` | Custom modification tracking: `startCustomize`, `commitCustomize`, `abortCustomize` |
+| `file-ops.ts` | File operations handler: renames, deletes, moves with safety checks |
+| `resolution-cache.ts` | Shared resolution cache: load/save resolutions, rerere hash integration |
+| `update.ts` | Core update flow: `previewUpdate` and `applyUpdate` |
+| `fs-utils.ts` | Shared utilities (copyDir) |
+| `structured.ts` | Extended: semver-compatible dependency merging, docker-compose service merging |
+
+Bug fixes applied during Phase 2:
+- Rerere auto-resolve: conflict markers now written to working tree path before adapter runs
+- `oursContent` reads current file (not base) for correct rerere stage 2
+- Atomic lock acquisition (`{ flag: 'wx' }`) prevents TOCTOU race
+- `execFileSync` throughout merge.ts to prevent command injection via file paths
+- Atomic state writes (write-to-temp + `fs.renameSync`)
+- Scoped `cleanupMergeState(filePath)` to avoid dropping unrelated staged changes
+- Resolution cache uses actual rerere hash from `rr-cache/` directory
+- Numeric comparison for semver version parts (not string)
+- Backup rollback cleans up newly added files
+- Skill test commands stored in `structured_outcomes` for update flow
+
+Unit tests (10 test files in `__tests__/`):
+
+| Test File | Coverage |
+|-----------|----------|
+| `state.test.ts` | Read/write roundtrip, version guard, record skill, hash computation |
+| `backup.test.ts` | Create, restore, clear, skip missing |
+| `manifest.test.ts` | Parse valid/invalid, check deps/conflicts, optional defaults |
+| `merge.test.ts` | Clean merge, conflict merge, isGitRepo |
+| `structured.test.ts` | NPM deps, env vars, semver compat, docker-compose, port collision |
+| `lock.test.ts` | Acquire/release, detect active lock, stale cleanup |
+| `constants.test.ts` | Path consistency |
+| `customize.test.ts` | Start/commit/abort flow, empty diff |
+| `file-ops.test.ts` | Rename, delete, move, safety checks |
+| `resolution-cache.test.ts` | Load/save resolutions, hash matching |
+| `update.test.ts` | Preview (6 tests), apply update (6 tests) |
+
+### Skill Packages (2 Complete)
+
+**Telegram** (`.claude/skills/add-telegram/`) — first skill, live validated:
 
 ```
 .claude/skills/add-telegram/
-  SKILL.md                              # 5-phase orchestrator (pre-flight, apply, setup, registration, verify)
-  manifest.yaml                         # Metadata, deps, structured ops (grammy, env vars)
-  add/
-    src/channels/
-      telegram.ts                       # TelegramChannel class (Grammy, Channel interface)
-      telegram.test.ts                  # 50 unit tests
-  modify/
-    src/
-      index.ts                          # Full file: clean core + multi-channel support
-      index.ts.intent.md                # Structured intent (What, Key sections, Invariants, Must-keep)
-      config.ts                         # Full file: clean core + Telegram config exports
-      config.ts.intent.md               # Structured intent
-      routing.test.ts                   # Updated routing tests
-  tests/
-    telegram.test.ts                    # Package integration test
+  SKILL.md                              # 5-phase orchestrator
+  manifest.yaml                         # grammy dep, env vars
+  add/src/channels/telegram.ts          # TelegramChannel class
+  add/src/channels/telegram.test.ts     # 50 unit tests
+  modify/src/index.ts                   # Clean core + multi-channel support
+  modify/src/index.ts.intent.md         # Structured intent
+  modify/src/config.ts                  # Clean core + Telegram config
+  modify/src/config.ts.intent.md        # Structured intent
+  modify/src/routing.test.ts            # Updated routing tests
+  tests/telegram.test.ts                # Package integration test
 ```
+
+**Discord** (`.claude/skills/add-discord/`) — second skill, live validated:
+
+```
+.claude/skills/add-discord/
+  SKILL.md                              # 5-phase orchestrator
+  manifest.yaml                         # discord.js dep, env vars
+  add/src/channels/discord.ts           # DiscordChannel class
+  add/src/channels/discord.test.ts      # Unit tests with discord.js mock
+  modify/src/index.ts                   # Clean core + multi-channel (telegram+discord)
+  modify/src/index.ts.intent.md         # Structured intent
+  modify/src/config.ts                  # Clean core + Discord config
+  modify/src/config.ts.intent.md        # Structured intent
+  modify/src/routing.test.ts            # Updated routing tests
+  tests/discord.test.ts                 # Package integration test
+```
+
+Note: Discord's `modify/` files contain the full file with both Telegram and Discord changes applied (authored against the clean core base). Discord declares `depends: [telegram]` in its manifest, meaning Telegram must be applied first. The three-way merge handles the overlap — Telegram changes appear in both the user's current file and Discord's modified file, so they merge cleanly.
 
 ### End-to-End Validation (Complete)
 
-The telegram skill was applied to a live instance and tested:
+Both skills applied to a live instance:
 1. `initSkillsSystem()` created `.nanoclaw/base/` and `state.yaml`
-2. `applySkill('.claude/skills/add-telegram')` ran successfully — clean merges, files copied, state recorded
-3. All 193 tests pass, build clean
-4. Telegram bot connected and responding to messages
+2. Telegram skill applied — clean merges, all tests pass
+3. Discord skill applied on top — clean merges against accumulated base, all tests pass
+4. Both bots connected and responding to messages alongside WhatsApp
 
-Issues found and fixed during live testing:
-- Grammy mock in tests needed `vi.hoisted()` pattern for class constructors
-- Entity `length` off-by-one for `@andy_ai_bot` (12 chars, not 13)
-- `readEnvFile()` in `config.ts` must explicitly request Telegram keys (NanoClaw doesn't load `.env` into `process.env`)
-- `data/env/` directory needs `mkdir -p` before env sync
+### Architecture & Design Docs (Complete, synced with v0.1)
 
-All fixes applied to both the skill package source and the intent docs.
-
-### Architecture & Design Docs (Complete)
-
-- `docs/nanoclaw-architecture-final.md` — Full architecture: three-level resolution, shared base, skill packages, apply flow, state tracking, core updates, uninstall, rebase, replay, shared resolution cache
-- `docs/nanoclaw-implementation-guide-final.md` — Implementation guide: user maintenance model, migration paths, phased implementation plan, UX design
+- `docs/nanoclaw-architecture-final.md` — Full architecture, updated to match v0.1 implementation
+- `docs/nanoclaw-implementation-guide-final.md` — Implementation guide with phased plan
 
 ## What's NOT on the Branch
 
-The branch (`feat/skills-engine-v0.1`) contains only the skills engine, skill package, and docs. It does **not** contain any source changes from applying the skill. The principle: skills modify code in user installations, not in the main repo. The main codebase stays clean.
+The branch (`feat/skills-engine-v0.1`) contains only the skills engine, skill packages, and docs. It does **not** contain any source changes from applying skills. The principle: skills modify code in user installations, not in the main repo. The main codebase stays clean.
 
-## What's Next (Phase 2)
-
-Phase 2 focuses on robustness:
-- Shared resolution cache infrastructure (`.nanoclaw/resolutions/`)
-- Extended structured operations (docker-compose, port collision detection)
-- Custom modification tracking (customize start/commit flow, patch generation)
-- File operations handler (renames, deletes, moves)
-- Core update flow
-
-## What Can Wait (Phase 3+)
+## What's Next (Phase 3+)
 
 - Uninstall (replay without the skill)
 - Rebase (flatten accumulated layers)
 - CI test matrix (auto-generated from manifest overlap)
 - Community resolution submissions
+- Path remapping for file renames across skill versions
+- Three-part file hashes (base/skill_modified/merged) for better drift diagnosis
+- Additional manifest fields: `author`, `license`, `min_skills_system_version`, `tested_with`, `post_apply`
 
 ## Key Design Decisions
 
@@ -112,3 +154,5 @@ Phase 2 focuses on robustness:
 4. **`.nanoclaw/` is gitignored** — it's local per-installation state (like `node_modules/`). Each user's `.nanoclaw/base/` and `state.yaml` reflect their specific installation.
 
 5. **`readEnvFile()` pattern** — NanoClaw deliberately does NOT load `.env` into `process.env`. All `.env` values must be explicitly requested. Skills that add config exports must add their keys to the `readEnvFile()` call and use the `envConfig` fallback.
+
+6. **Stable base** — `.nanoclaw/base/` is the clean core before any skills or customizations. It's the stable common ancestor for all three-way merges. Only updated on core updates.

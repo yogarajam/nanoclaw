@@ -4,7 +4,7 @@ import path from 'path';
 
 import { parse, stringify } from 'yaml';
 
-import { CURRENT_VERSION, NANOCLAW_DIR, STATE_FILE } from './constants.js';
+import { SKILLS_SCHEMA_VERSION, NANOCLAW_DIR, STATE_FILE } from './constants.js';
 import { AppliedSkill, CustomModification, SkillState } from './types.js';
 
 function getStatePath(): string {
@@ -21,9 +21,9 @@ export function readState(): SkillState {
   const content = fs.readFileSync(statePath, 'utf-8');
   const state = parse(content) as SkillState;
 
-  if (compareSemver(state.skills_system_version, CURRENT_VERSION) > 0) {
+  if (compareSemver(state.skills_system_version, SKILLS_SCHEMA_VERSION) > 0) {
     throw new Error(
-      `state.yaml version ${state.skills_system_version} is newer than tooling version ${CURRENT_VERSION}. Update your skills engine.`,
+      `state.yaml version ${state.skills_system_version} is newer than tooling version ${SKILLS_SCHEMA_VERSION}. Update your skills engine.`,
     );
   }
 

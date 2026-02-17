@@ -3,7 +3,7 @@ export { clearBackup, createBackup, restoreBackup } from './backup.js';
 export {
   BACKUP_DIR,
   BASE_DIR,
-  CURRENT_VERSION,
+  SKILLS_SCHEMA_VERSION,
   CUSTOM_DIR,
   LOCK_FILE,
   NANOCLAW_DIR,

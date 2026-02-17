@@ -5,4 +5,4 @@ export const BACKUP_DIR = '.nanoclaw/backup';
 export const LOCK_FILE = '.nanoclaw/lock';
 export const CUSTOM_DIR = '.nanoclaw/custom';
 export const RESOLUTIONS_DIR = '.nanoclaw/resolutions';
-export const CURRENT_VERSION = '0.1.0';
+export const SKILLS_SCHEMA_VERSION = '0.1.0';

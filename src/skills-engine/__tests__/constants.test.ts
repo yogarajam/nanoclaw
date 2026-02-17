@@ -7,7 +7,7 @@ import {
   LOCK_FILE,
   CUSTOM_DIR,
   RESOLUTIONS_DIR,
-  CURRENT_VERSION,
+  SKILLS_SCHEMA_VERSION,
 } from '../constants.js';
 
 describe('constants', () => {
@@ -19,7 +19,7 @@ describe('constants', () => {
     LOCK_FILE,
     CUSTOM_DIR,
     RESOLUTIONS_DIR,
-    CURRENT_VERSION,
+    SKILLS_SCHEMA_VERSION,
   };
 
   it('all constants are non-empty strings', () => {

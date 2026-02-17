@@ -26,13 +26,16 @@ Before any operation, the system copies all files that will be modified to `.nan
 
 ## 1. The Shared Base
 
-`.nanoclaw/base/` holds a clean copy of the core codebase at the current installed version. This is the single common ancestor for all three-way merges.
+`.nanoclaw/base/` holds the last-known "expected" state of each file. This is the common ancestor for all three-way merges.
 
-- All skills are authored against the clean core
-- The base is **only updated during core updates**, never after applying a skill
-- `git merge-file` always uses this as the common ancestor
+- The base is updated **after every skill apply and core update** to reflect the new expected state
+- Each skill is authored against the current accumulated base (including previously applied skills)
+- `git merge-file` uses the base to detect user customizations that diverge from the expected state
+- The base enables drift detection: if a file's hash differs from its base hash, the user has made local modifications
 
 On a **fresh codebase**, the user's files are identical to the base. This means `git merge-file` always exits cleanly for the first skill — the merge trivially produces the skill's modified version. No special-casing needed.
+
+> **Note**: This accumulated-base model means skill packages must be authored against the state that includes any prerequisite skills. Use the `depends` field in the manifest to declare ordering requirements.
 
 ---
 
@@ -151,15 +154,11 @@ Structured headings (What, Key sections, Invariants, Must-keep) give Claude Code
 ### Manifest Format
 
 ```yaml
+# --- Required fields ---
 skill: whatsapp
 version: 1.2.0
 description: "WhatsApp Business API integration via Cloud API"
-author: nanoclaw-team
-license: MIT
-
-# Compatibility
-core_version: 0.5.0               # The core version this skill was authored against
-min_skills_system_version: "0.1.0" # Minimum skills system version required
+core_version: 0.1.0               # The core version this skill was authored against
 
 # Files this skill adds
 adds:
@@ -187,15 +186,16 @@ structured:
 # Skill relationships
 conflicts: []              # Skills that cannot coexist without agent resolution
 depends: []                # Skills that must be applied first
-tested_with:               # Skills confirmed to stack cleanly
-  - telegram@1.0.0
-  - slack@1.1.0
 
-# Commands to run after successful apply (for non-structured operations only)
-post_apply: []
+# Test command — runs after apply to validate the skill works
+test: "npx vitest run src/channels/whatsapp.test.ts"
 
-# Test command
-test: "npm test -- --grep whatsapp"
+# --- Future fields (not yet implemented in v0.1) ---
+# author: nanoclaw-team
+# license: MIT
+# min_skills_system_version: "0.1.0"
+# tested_with: [telegram@1.0.0]
+# post_apply: []
 ```
 
 Note: `post_apply` is only for operations that can't be expressed as structured declarations. Dependency installation is **never** in `post_apply` — it's handled implicitly by the structured operations system.
@@ -274,17 +274,19 @@ file_ops:
 
 File operations run **before** code merges, because merges need to target the correct file paths:
 
-1. Pre-flight checks
-2. **File operations** (renames, deletes, moves)
-3. Copy new files
-4. Merge modified code files
-5. Conflict resolution
-6. Apply structured operations (batched)
-7. Run `npm install` (once, if any structured npm_dependencies exist)
-8. Post-apply commands (non-structured only)
-9. Update state
-10. Run tests
-11. Clean up (delete backup on success, restore on failure)
+1. Pre-flight checks (state validation, core version, dependencies, conflicts, drift detection)
+2. Acquire operation lock
+3. **Backup** all files that will be touched
+4. **File operations** (renames, deletes, moves)
+5. Copy new files from `add/`
+6. Three-way merge modified code files
+7. Conflict resolution (rerere auto-resolve, or return with `backupPending: true`)
+8. Apply structured operations (npm deps, env vars, docker-compose — batched)
+9. Run `npm install` (once, if any structured npm_dependencies exist)
+10. Update state (record skill application, file hashes, structured outcomes)
+11. Update base snapshots (copy merged files to `.nanoclaw/base/`)
+12. Run tests (if `manifest.test` defined; rollback state + backup on failure)
+13. Clean up (delete backup on success, release lock)
 
 ### Path Remapping for Skills
 
@@ -502,77 +504,42 @@ The bar: **a user with any common combination of official skills should never en
 
 ```yaml
 skills_system_version: "0.1.0"     # Schema version — tooling checks this before any operation
-core_version: 0.5.0
-installed_at: 2026-02-15T10:30:00Z
-last_updated: 2026-02-15T14:20:00Z
-
-# Path remapping from core updates
-path_remap: {}
+core_version: 0.1.0
 
 applied_skills:
-  - skill: whatsapp
-    version: 1.2.0
-    applied_at: 2026-02-15T11:00:00Z
-    core_version_at_apply: 0.5.0
-    files_added:
-      - src/channels/whatsapp.ts
-      - src/channels/whatsapp.config.ts
-    files_modified:
-      - src/server.ts
-      - src/config.ts
+  - name: telegram
+    version: 1.0.0
+    applied_at: 2026-02-16T22:47:02.139Z
     file_hashes:
-      src/server.ts:
-        base: "aaa..."
-        skill_modified: "bbb..."
-        merged: "ccc..."
-      src/config.ts:
-        base: "ddd..."
-        skill_modified: "eee..."
-        merged: "fff..."
+      src/channels/telegram.ts: "f627b9cf..."
+      src/channels/telegram.test.ts: "400116769..."
+      src/config.ts: "9ae28d1f..."
+      src/index.ts: "46dbe495..."
+      src/routing.test.ts: "5e1aede9..."
     structured_outcomes:
-      npm_dependencies_installed:
-        whatsapp-web.js: "2.1.3"
-        qrcode-terminal: "0.12.0"
+      npm_dependencies:
+        grammy: "^1.39.3"
       env_additions:
-        - WHATSAPP_TOKEN
-        - WHATSAPP_VERIFY_TOKEN
-        - WHATSAPP_PHONE_ID
+        - TELEGRAM_BOT_TOKEN
+        - TELEGRAM_ONLY
+      test: "npx vitest run src/channels/telegram.test.ts"
 
-  - skill: telegram
+  - name: discord
     version: 1.0.0
-    applied_at: 2026-02-15T11:05:00Z
-    core_version_at_apply: 0.5.0
-    custom_patch: .nanoclaw/custom/telegram-group-only.patch
-    custom_patch_description: "Restrict bot responses to group chats only"
-    files_added:
-      - src/channels/telegram.ts
-    files_modified:
-      - src/server.ts
-      - src/config.ts
+    applied_at: 2026-02-17T17:29:37.821Z
     file_hashes:
-      src/server.ts:
-        base: "aaa..."
-        skill_modified: "ggg..."
-        merged: "hhh..."
-      src/config.ts:
-        base: "ddd..."
-        skill_modified: "iii..."
-        merged: "jjj..."
+      src/channels/discord.ts: "5d669123..."
+      src/channels/discord.test.ts: "19e1c6b9..."
+      src/config.ts: "a0a32df4..."
+      src/index.ts: "d61e3a9d..."
+      src/routing.test.ts: "edbacb00..."
     structured_outcomes:
-      npm_dependencies_installed:
-        node-telegram-bot-api: "0.64.0"
-
-  - skill: telegram-reactions
-    version: 1.0.0
-    applied_at: 2026-02-15T11:10:00Z
-    core_version_at_apply: 0.5.0
-    files_modified:
-      - src/channels/telegram.ts
-    file_hashes:
-      src/channels/telegram.ts:
-        base: "kkk..."
-        skill_modified: "lll..."
-        merged: "mmm..."
+      npm_dependencies:
+        discord.js: "^14.18.0"
+      env_additions:
+        - DISCORD_BOT_TOKEN
+        - DISCORD_ONLY
+      test: "npx vitest run src/channels/discord.test.ts"
 
 custom_modifications:
   - description: "Added custom logging middleware"
@@ -580,11 +547,13 @@ custom_modifications:
     files_modified:
       - src/server.ts
     patch_file: .nanoclaw/custom/001-logging-middleware.patch
-
-rebased_at: null
 ```
 
-Storing base, skill, and merged hashes per file makes drift diagnosis instant. Storing structured outcomes makes structured operations replayable and auditable.
+**v0.1 implementation notes:**
+- `file_hashes` stores a single SHA-256 hash per file (the final merged result). Three-part hashes (base/skill_modified/merged) are planned for a future version to improve drift diagnosis.
+- Applied skills use `name` as the key field (not `skill`), matching the TypeScript `AppliedSkill` interface.
+- `structured_outcomes` stores the raw manifest values plus the `test` command. Resolved npm versions (actual installed versions vs semver ranges) are not yet tracked.
+- Fields like `installed_at`, `last_updated`, `path_remap`, `rebased_at`, `core_version_at_apply`, `files_added`, and `files_modified` are planned for future versions.
 
 ---
 

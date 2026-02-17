@@ -33,7 +33,7 @@ If `.nanoclaw/` directory doesn't exist yet:
 npx tsx scripts/apply-skill.ts --init
 ```
 
-Or call `initSkillsSystem()` from `src/skills-engine/migrate.ts`.
+Or call `initSkillsSystem()` from `skills-engine/migrate.ts`.
 
 ### Apply the skill
 

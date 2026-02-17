@@ -18,7 +18,7 @@ Validated properties:
 
 ### Phase 1: Skills Engine (Complete — on branch `feat/skills-engine-v0.1`)
 
-10 core modules in `src/skills-engine/`:
+10 core modules in `skills-engine/`:
 
 | Module | Purpose |
 |--------|---------|
@@ -114,7 +114,7 @@ Unit tests (10 test files in `__tests__/`):
   tests/discord.test.ts                 # Package integration test
 ```
 
-Note: Discord's `modify/` files contain the full file with both Telegram and Discord changes applied (authored against the clean core base). Discord declares `depends: [telegram]` in its manifest, meaning Telegram must be applied first. The three-way merge handles the overlap — Telegram changes appear in both the user's current file and Discord's modified file, so they merge cleanly.
+Note: Discord and Telegram are independent skills — both authored against the clean core base with `depends: []`. Discord's `modify/` files contain the clean core + Discord changes only (no Telegram code). When both are applied, `git merge-file` combines each skill's changes relative to the shared base. Overlapping lines (e.g., `getAvailableGroups` filter) produce a conflict that gets resolved once and cached by rerere.
 
 ### End-to-End Validation (Complete)
 
@@ -147,7 +147,7 @@ The branch (`feat/skills-engine-v0.1`) contains only the skills engine, skill pa
 
 1. **Skills live in `.claude/skills/`** — integrates with Claude Code's built-in skill system. Running `/add-telegram` triggers `SKILL.md` which orchestrates both code application and interactive setup.
 
-2. **Skills engine lives in `src/skills-engine/`** — same TypeScript compilation, shares types, single `npm run build`. It's infrastructure that operates on source files but is never targeted by skills.
+2. **Skills engine lives in `skills-engine/`** — separate from runtime `src/`, with its own `tsconfig.json`. It's tooling that operates on source files but is never compiled to `dist/` or targeted by skills. Invoked via `tsx` at apply time.
 
 3. **Full modified files, not patches** — `git merge-file` requires three full files. Auditable via diff, deterministic, works even if the user has moved code around.
 

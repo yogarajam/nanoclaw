@@ -20,7 +20,6 @@ const BASE_EXCLUDES = [
   'groups',
   'store',
   'logs',
-  'skills-engine',
 ];
 
 export function initNanoclawDir(): void {

@@ -1,5 +1,5 @@
 #!/usr/bin/env tsx
-import { applyUpdate, previewUpdate } from '../src/skills-engine/update.js';
+import { applyUpdate, previewUpdate } from '../skills-engine/update.js';
 
 const newCorePath = process.argv[2];
 if (!newCorePath) {

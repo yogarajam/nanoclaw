@@ -1,4 +1,4 @@
-import { applySkill } from '../src/skills-engine/apply.js';
+import { applySkill } from '../skills-engine/apply.js';
 
 const skillDir = process.argv[2];
 if (!skillDir) {

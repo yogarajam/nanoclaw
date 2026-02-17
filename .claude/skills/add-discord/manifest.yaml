@@ -1,7 +1,7 @@
 skill: discord
 version: 1.0.0
 description: "Discord Bot integration via discord.js"
-core_version: 1.0.0
+core_version: 0.1.0
 adds:
   - src/channels/discord.ts
   - src/channels/discord.test.ts

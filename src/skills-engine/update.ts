@@ -23,14 +23,15 @@ import {
 } from './structured.js';
 import type { UpdatePreview, UpdateResult } from './types.js';
 
-function walkDir(dir: string): string[] {
+function walkDir(dir: string, root?: string): string[] {
+  const rootDir = root ?? dir;
   const results: string[] = [];
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const fullPath = path.join(dir, entry.name);
     if (entry.isDirectory()) {
-      results.push(...walkDir(fullPath));
+      results.push(...walkDir(fullPath, rootDir));
     } else {
-      results.push(path.relative(dir, fullPath));
+      results.push(path.relative(rootDir, fullPath));
     }
   }
   return results;

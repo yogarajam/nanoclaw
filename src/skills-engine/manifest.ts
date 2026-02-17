@@ -3,7 +3,7 @@ import path from 'path';
 
 import { parse } from 'yaml';
 
-import { getAppliedSkills } from './state.js';
+import { getAppliedSkills, readState, compareSemver } from './state.js';
 import { SkillManifest } from './types.js';
 
 export function readManifest(skillDir: string): SkillManifest {
@@ -32,8 +32,24 @@ export function readManifest(skillDir: string): SkillManifest {
   // Defaults
   manifest.conflicts = manifest.conflicts || [];
   manifest.depends = manifest.depends || [];
+  manifest.file_ops = manifest.file_ops || [];
 
   return manifest;
+}
+
+export function checkCoreVersion(manifest: SkillManifest): {
+  ok: boolean;
+  warning?: string;
+} {
+  const state = readState();
+  const cmp = compareSemver(manifest.core_version, state.core_version);
+  if (cmp > 0) {
+    return {
+      ok: true,
+      warning: `Skill targets core ${manifest.core_version} but current core is ${state.core_version}. The merge might still work but there's a compatibility risk.`,
+    };
+  }
+  return { ok: true };
 }
 
 export function checkDependencies(manifest: SkillManifest): {

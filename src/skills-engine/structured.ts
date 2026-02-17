@@ -1,10 +1,60 @@
 import { execSync } from 'child_process';
 import fs from 'fs';
+import { parse, stringify } from 'yaml';
 
 interface PackageJson {
   dependencies?: Record<string, string>;
   devDependencies?: Record<string, string>;
   [key: string]: unknown;
+}
+
+interface DockerComposeFile {
+  version?: string;
+  services?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+export function areRangesCompatible(
+  existing: string,
+  requested: string,
+): { compatible: boolean; resolved: string } {
+  if (existing === requested) {
+    return { compatible: true, resolved: existing };
+  }
+
+  const existingPrefix = existing.match(/^[^~]?/)?.[0] ?? '';
+  const requestedPrefix = requested.match(/^[^~]?/)?.[0] ?? '';
+
+  // Both start with ^
+  if (existing.startsWith('^') && requested.startsWith('^')) {
+    const eParts = existing.slice(1).split('.');
+    const rParts = requested.slice(1).split('.');
+    if (eParts[0] !== rParts[0]) {
+      return { compatible: false, resolved: existing };
+    }
+    // Same major — take the higher minor.patch via string compare of remaining parts
+    const eRest = eParts.slice(1).join('.');
+    const rRest = rParts.slice(1).join('.');
+    const resolved = eRest >= rRest ? existing : requested;
+    return { compatible: true, resolved };
+  }
+
+  // Both start with ~
+  if (existing.startsWith('~') && requested.startsWith('~')) {
+    const eParts = existing.slice(1).split('.');
+    const rParts = requested.slice(1).split('.');
+    if (eParts[0] !== rParts[0] || eParts[1] !== rParts[1]) {
+      return { compatible: false, resolved: existing };
+    }
+    // Same major.minor — take higher patch
+    const ePatch = eParts[2] ?? '0';
+    const rPatch = rParts[2] ?? '0';
+    const resolved = ePatch >= rPatch ? existing : requested;
+    return { compatible: true, resolved };
+  }
+
+  // Mismatched prefixes or anything else (exact, >=, *, etc.)
+  return { compatible: false, resolved: existing };
 }
 
 export function mergeNpmDependencies(
@@ -19,11 +69,16 @@ export function mergeNpmDependencies(
   for (const [name, version] of Object.entries(newDeps)) {
     const existing = pkg.dependencies[name];
     if (existing && existing !== version) {
-      throw new Error(
-        `Dependency conflict: ${name} is already at ${existing}, skill wants ${version}`,
-      );
+      const result = areRangesCompatible(existing, version);
+      if (!result.compatible) {
+        throw new Error(
+          `Dependency conflict: ${name} is already at ${existing}, skill wants ${version}`,
+        );
+      }
+      pkg.dependencies[name] = result.resolved;
+    } else {
+      pkg.dependencies[name] = version;
     }
-    pkg.dependencies[name] = version;
   }
 
   // Sort dependencies for deterministic output
@@ -63,6 +118,65 @@ export function mergeEnvAdditions(
   }
 
   fs.writeFileSync(envExamplePath, content, 'utf-8');
+}
+
+function extractHostPort(portMapping: string): string | null {
+  const str = String(portMapping);
+  const parts = str.split(':');
+  if (parts.length >= 2) {
+    return parts[0];
+  }
+  return null;
+}
+
+export function mergeDockerComposeServices(
+  composePath: string,
+  services: Record<string, unknown>,
+): void {
+  let compose: DockerComposeFile;
+
+  if (fs.existsSync(composePath)) {
+    const content = fs.readFileSync(composePath, 'utf-8');
+    compose = (parse(content) as DockerComposeFile) || {};
+  } else {
+    compose = { version: '3' };
+  }
+
+  compose.services = compose.services || {};
+
+  // Collect host ports from existing services
+  const usedPorts = new Set<string>();
+  for (const [, svc] of Object.entries(compose.services)) {
+    const service = svc as Record<string, unknown>;
+    if (Array.isArray(service.ports)) {
+      for (const p of service.ports) {
+        const host = extractHostPort(String(p));
+        if (host) usedPorts.add(host);
+      }
+    }
+  }
+
+  // Add new services, checking for port collisions
+  for (const [name, definition] of Object.entries(services)) {
+    if (compose.services[name]) continue; // skip existing
+
+    const svc = definition as Record<string, unknown>;
+    if (Array.isArray(svc.ports)) {
+      for (const p of svc.ports) {
+        const host = extractHostPort(String(p));
+        if (host && usedPorts.has(host)) {
+          throw new Error(
+            `Port collision: host port ${host} from service "${name}" is already in use`,
+          );
+        }
+        if (host) usedPorts.add(host);
+      }
+    }
+
+    compose.services[name] = definition;
+  }
+
+  fs.writeFileSync(composePath, stringify(compose), 'utf-8');
 }
 
 export function runNpmInstall(): void {

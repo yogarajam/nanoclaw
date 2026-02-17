@@ -17,4 +17,4 @@ structured:
     - TELEGRAM_ONLY
 conflicts: []
 depends: []
-test: "npm test -- --grep telegram"
+test: "npx vitest run src/channels/telegram.test.ts"

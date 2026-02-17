@@ -4,11 +4,8 @@ import path from 'path';
 
 import { parse, stringify } from 'yaml';
 
-import { AppliedSkill, SkillState } from './types.js';
-
-const NANOCLAW_DIR = '.nanoclaw';
-const STATE_FILE = 'state.yaml';
-const CURRENT_VERSION = '0.1.0';
+import { CURRENT_VERSION, NANOCLAW_DIR, STATE_FILE } from './constants.js';
+import { AppliedSkill, CustomModification, SkillState } from './types.js';
 
 function getStatePath(): string {
   return path.join(process.cwd(), NANOCLAW_DIR, STATE_FILE);
@@ -24,7 +21,7 @@ export function readState(): SkillState {
   const content = fs.readFileSync(statePath, 'utf-8');
   const state = parse(content) as SkillState;
 
-  if (state.skills_system_version > CURRENT_VERSION) {
+  if (compareSemver(state.skills_system_version, CURRENT_VERSION) > 0) {
     throw new Error(
       `state.yaml version ${state.skills_system_version} is newer than tooling version ${CURRENT_VERSION}. Update your skills engine.`,
     );
@@ -69,7 +66,47 @@ export function getAppliedSkills(): AppliedSkill[] {
   return state.applied_skills;
 }
 
+export function recordCustomModification(
+  description: string,
+  filesModified: string[],
+  patchFile: string,
+): void {
+  const state = readState();
+
+  if (!state.custom_modifications) {
+    state.custom_modifications = [];
+  }
+
+  const mod: CustomModification = {
+    description,
+    applied_at: new Date().toISOString(),
+    files_modified: filesModified,
+    patch_file: patchFile,
+  };
+
+  state.custom_modifications.push(mod);
+  writeState(state);
+}
+
+export function getCustomModifications(): CustomModification[] {
+  const state = readState();
+  return state.custom_modifications || [];
+}
+
 export function computeFileHash(filePath: string): string {
   const content = fs.readFileSync(filePath);
   return crypto.createHash('sha256').update(content).digest('hex');
+}
+
+/**
+ * Compare two semver strings. Returns negative if a < b, 0 if equal, positive if a > b.
+ */
+export function compareSemver(a: string, b: string): number {
+  const partsA = a.split('.').map(Number);
+  const partsB = b.split('.').map(Number);
+  for (let i = 0; i < Math.max(partsA.length, partsB.length); i++) {
+    const diff = (partsA[i] || 0) - (partsB[i] || 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
 }

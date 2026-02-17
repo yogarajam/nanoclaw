@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 
-const BACKUP_DIR = path.join('.nanoclaw', 'backup');
+import { BACKUP_DIR } from './constants.js';
 
 function getBackupDir(): string {
   return path.join(process.cwd(), BACKUP_DIR);

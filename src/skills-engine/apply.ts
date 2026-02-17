@@ -1,9 +1,19 @@
+import { execSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
 
 import { clearBackup, createBackup, restoreBackup } from './backup.js';
-import { checkConflicts, checkDependencies, readManifest } from './manifest.js';
+import { NANOCLAW_DIR } from './constants.js';
+import { isCustomizeActive } from './customize.js';
+import { executeFileOps } from './file-ops.js';
+import { acquireLock } from './lock.js';
+import {
+  checkConflicts,
+  checkCoreVersion,
+  checkDependencies,
+  readManifest,
+} from './manifest.js';
 import {
   cleanupMergeState,
   isGitRepo,
@@ -11,11 +21,14 @@ import {
   runRerere,
   setupRerereAdapter,
 } from './merge.js';
-import { computeFileHash, readState, recordSkillApplication } from './state.js';
-import { mergeEnvAdditions, mergeNpmDependencies, runNpmInstall } from './structured.js';
+import { computeFileHash, readState, recordSkillApplication, writeState } from './state.js';
+import {
+  mergeDockerComposeServices,
+  mergeEnvAdditions,
+  mergeNpmDependencies,
+  runNpmInstall,
+} from './structured.js';
 import { ApplyResult } from './types.js';
-
-const NANOCLAW_DIR = '.nanoclaw';
 
 export async function applySkill(skillDir: string): Promise<ApplyResult> {
   const projectRoot = process.cwd();
@@ -23,6 +36,23 @@ export async function applySkill(skillDir: string): Promise<ApplyResult> {
 
   // --- Pre-flight checks ---
   readState(); // Validates state exists and version is compatible
+
+  // Check core version compatibility
+  const coreCheck = checkCoreVersion(manifest);
+  if (coreCheck.warning) {
+    console.log(`Warning: ${coreCheck.warning}`);
+  }
+
+  // Block if customize session is active
+  if (isCustomizeActive()) {
+    return {
+      success: false,
+      skill: manifest.skill,
+      version: manifest.version,
+      error:
+        'A customize session is active. Run commitCustomize() or abortCustomize() first.',
+    };
+  }
 
   const deps = checkDependencies(manifest);
   if (!deps.ok) {
@@ -64,15 +94,36 @@ export async function applySkill(skillDir: string): Promise<ApplyResult> {
     console.log('Three-way merge will be used to reconcile changes.');
   }
 
-  // --- Backup ---
-  const filesToBackup = [
-    ...manifest.modifies.map((f) => path.join(projectRoot, f)),
-    ...manifest.adds.map((f) => path.join(projectRoot, f)),
-    path.join(projectRoot, 'package.json'),
-  ];
-  createBackup(filesToBackup);
+  // --- Acquire lock ---
+  const releaseLock = acquireLock();
 
   try {
+    // --- Backup ---
+    const filesToBackup = [
+      ...manifest.modifies.map((f) => path.join(projectRoot, f)),
+      ...manifest.adds.map((f) => path.join(projectRoot, f)),
+      ...(manifest.file_ops || [])
+        .filter((op) => op.from)
+        .map((op) => path.join(projectRoot, op.from!)),
+      path.join(projectRoot, 'package.json'),
+    ];
+    createBackup(filesToBackup);
+
+    // --- File operations (before copy adds, per architecture doc) ---
+    if (manifest.file_ops && manifest.file_ops.length > 0) {
+      const fileOpsResult = executeFileOps(manifest.file_ops, projectRoot);
+      if (!fileOpsResult.success) {
+        restoreBackup();
+        clearBackup();
+        return {
+          success: false,
+          skill: manifest.skill,
+          version: manifest.version,
+          error: `File operations failed: ${fileOpsResult.errors.join('; ')}`,
+        };
+      }
+    }
+
     // --- Copy new files from add/ ---
     const addDir = path.join(skillDir, 'add');
     if (fs.existsSync(addDir)) {
@@ -118,37 +169,49 @@ export async function applySkill(skillDir: string): Promise<ApplyResult> {
         fs.copyFileSync(tmpCurrent, currentPath);
         fs.unlinkSync(tmpCurrent);
       } else {
-        // Conflict — try rerere
-        const baseContent = fs.readFileSync(basePath, 'utf-8');
-        const oursContent = fs.readFileSync(currentPath, 'utf-8');
-        const theirsContent = fs.readFileSync(skillPath, 'utf-8');
-
-        if (isGitRepo()) {
-          setupRerereAdapter(relPath, baseContent, oursContent, theirsContent);
-          const autoResolved = runRerere();
-          cleanupMergeState();
-
-          if (autoResolved) {
-            fs.copyFileSync(tmpCurrent, currentPath);
-            fs.unlinkSync(tmpCurrent);
-            continue;
-          }
-        }
-
-        // Unresolved conflict — copy merge result with conflict markers
+        // Bug 1 fix: Copy conflict markers to working tree path BEFORE rerere
+        // rerere looks at the working tree file at relPath, not at tmpCurrent
         fs.copyFileSync(tmpCurrent, currentPath);
         fs.unlinkSync(tmpCurrent);
+
+        if (isGitRepo()) {
+          const baseContent = fs.readFileSync(basePath, 'utf-8');
+          const oursContent = fs.readFileSync(
+            path.join(projectRoot, NANOCLAW_DIR, 'base', relPath),
+            'utf-8',
+          );
+          const theirsContent = fs.readFileSync(skillPath, 'utf-8');
+
+          setupRerereAdapter(relPath, baseContent, oursContent, theirsContent);
+          const autoResolved = runRerere();
+
+          if (autoResolved) {
+            // rerere resolved the conflict — currentPath now has resolved content
+            // Record the resolution: git add + git rerere
+            execSync(`git add "${relPath}"`, { stdio: 'pipe' });
+            execSync('git rerere', { stdio: 'pipe' });
+            cleanupMergeState();
+            continue;
+          }
+
+          cleanupMergeState();
+        }
+
+        // Unresolved conflict — currentPath already has conflict markers
         mergeConflicts.push(relPath);
       }
     }
 
     if (mergeConflicts.length > 0) {
+      // Bug 4 fix: Preserve backup when returning with conflicts
       return {
         success: false,
         skill: manifest.skill,
         version: manifest.version,
         mergeConflicts,
-        error: `Merge conflicts in: ${mergeConflicts.join(', ')}. Resolve manually then run recordSkillApplication().`,
+        backupPending: true,
+        untrackedChanges: driftFiles.length > 0 ? driftFiles : undefined,
+        error: `Merge conflicts in: ${mergeConflicts.join(', ')}. Resolve manually then run recordSkillApplication(). Call clearBackup() after resolution or restoreBackup() + clearBackup() to abort.`,
       };
     }
 
@@ -161,6 +224,14 @@ export async function applySkill(skillDir: string): Promise<ApplyResult> {
     if (manifest.structured?.env_additions) {
       const envPath = path.join(projectRoot, '.env.example');
       mergeEnvAdditions(envPath, manifest.structured.env_additions);
+    }
+
+    if (manifest.structured?.docker_compose_services) {
+      const composePath = path.join(projectRoot, 'docker-compose.yml');
+      mergeDockerComposeServices(
+        composePath,
+        manifest.structured.docker_compose_services,
+      );
     }
 
     // Run npm install if dependencies were added
@@ -197,6 +268,34 @@ export async function applySkill(skillDir: string): Promise<ApplyResult> {
       }
     }
 
+    // --- Bug 3 fix: Execute test command if defined ---
+    if (manifest.test) {
+      try {
+        execSync(manifest.test, {
+          stdio: 'pipe',
+          cwd: projectRoot,
+          timeout: 120_000,
+        });
+      } catch (testErr: any) {
+        // Tests failed — restore backup and undo state
+        restoreBackup();
+        // Re-read state and remove the skill we just recorded
+        const state = readState();
+        state.applied_skills = state.applied_skills.filter(
+          (s) => s.name !== manifest.skill,
+        );
+        writeState(state);
+
+        clearBackup();
+        return {
+          success: false,
+          skill: manifest.skill,
+          version: manifest.version,
+          error: `Tests failed: ${testErr.message}`,
+        };
+      }
+    }
+
     // --- Cleanup ---
     clearBackup();
 
@@ -204,12 +303,15 @@ export async function applySkill(skillDir: string): Promise<ApplyResult> {
       success: true,
       skill: manifest.skill,
       version: manifest.version,
+      untrackedChanges: driftFiles.length > 0 ? driftFiles : undefined,
     };
   } catch (err) {
     // Restore from backup on failure
     restoreBackup();
     clearBackup();
     throw err;
+  } finally {
+    releaseLock();
   }
 }
 

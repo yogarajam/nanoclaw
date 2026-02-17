@@ -2,6 +2,7 @@ import { execSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 
+import { BASE_DIR, CUSTOM_DIR, NANOCLAW_DIR } from './constants.js';
 import { initNanoclawDir } from './init.js';
 
 export function initSkillsSystem(): void {
@@ -11,15 +12,15 @@ export function initSkillsSystem(): void {
 
 export function migrateExisting(): void {
   const projectRoot = process.cwd();
-  const nanoclawDir = path.join(projectRoot, '.nanoclaw');
+  const nanoclawDir = path.join(projectRoot, NANOCLAW_DIR);
 
   // First, do a fresh init
   initNanoclawDir();
 
   // Then, diff current files against base to capture modifications
-  const baseSrcDir = path.join(nanoclawDir, 'base', 'src');
+  const baseSrcDir = path.join(projectRoot, BASE_DIR, 'src');
   const srcDir = path.join(projectRoot, 'src');
-  const customDir = path.join(nanoclawDir, 'custom');
+  const customDir = path.join(projectRoot, CUSTOM_DIR);
 
   try {
     const diff = execSync(`diff -ruN "${baseSrcDir}" "${srcDir}" || true`, {

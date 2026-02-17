@@ -2,15 +2,26 @@ import { execSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 
+import { BACKUP_DIR, BASE_DIR, NANOCLAW_DIR } from './constants.js';
 import { isGitRepo } from './merge.js';
 import { writeState } from './state.js';
 import { SkillState } from './types.js';
 
-const NANOCLAW_DIR = '.nanoclaw';
-const BASE_DIR = path.join(NANOCLAW_DIR, 'base');
+// Top-level paths to include in base snapshot
+const BASE_INCLUDES = ['src/', 'package.json', '.env.example', 'container/'];
 
-// Directories within src/ to exclude from base snapshot
-const EXCLUDE_DIRS = ['skills-engine'];
+// Directories/files to always exclude from base snapshot
+const BASE_EXCLUDES = [
+  'node_modules',
+  '.nanoclaw',
+  '.git',
+  'dist',
+  'data',
+  'groups',
+  'store',
+  'logs',
+  'skills-engine',
+];
 
 export function initNanoclawDir(): void {
   const projectRoot = process.cwd();
@@ -18,18 +29,29 @@ export function initNanoclawDir(): void {
   const baseDir = path.join(projectRoot, BASE_DIR);
 
   // Create structure
-  fs.mkdirSync(path.join(nanoclawDir, 'backup'), { recursive: true });
-
-  // Copy src/ to base (excluding skills-engine/)
-  const srcDir = path.join(projectRoot, 'src');
-  const baseSrcDir = path.join(baseDir, 'src');
+  fs.mkdirSync(path.join(projectRoot, BACKUP_DIR), { recursive: true });
 
   // Clean existing base
-  if (fs.existsSync(baseSrcDir)) {
-    fs.rmSync(baseSrcDir, { recursive: true, force: true });
+  if (fs.existsSync(baseDir)) {
+    fs.rmSync(baseDir, { recursive: true, force: true });
   }
+  fs.mkdirSync(baseDir, { recursive: true });
 
-  copyDirFiltered(srcDir, baseSrcDir, EXCLUDE_DIRS);
+  // Snapshot all included paths
+  for (const include of BASE_INCLUDES) {
+    const srcPath = path.join(projectRoot, include);
+    if (!fs.existsSync(srcPath)) continue;
+
+    const destPath = path.join(baseDir, include);
+    const stat = fs.statSync(srcPath);
+
+    if (stat.isDirectory()) {
+      copyDirFiltered(srcPath, destPath, BASE_EXCLUDES);
+    } else {
+      fs.mkdirSync(path.dirname(destPath), { recursive: true });
+      fs.copyFileSync(srcPath, destPath);
+    }
+  }
 
   // Create initial state
   const coreVersion = getCoreVersion(projectRoot);
